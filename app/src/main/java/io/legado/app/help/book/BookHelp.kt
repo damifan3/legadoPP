@@ -219,7 +219,8 @@ object BookHelp {
                 if (matchMode == "URL匹配" && oldTitle != "未知(本地缓存)" && oldTitle != newChapter.title) {
                     val tmpNewTitle = newChapter.title
                     val tmpNewPrefix = newPrefix
-                    newChapter.title = oldTitle
+                    // 通过 updateTitle 保持章节标题与 titleMD5 缓存一致
+                    newChapter.updateTitle(oldTitle)
                     // 重新计算标识符和前缀
                     newIdentifier = getIdentifier(newChapter.title)
                     newPrefix = formatPrefix(newChapter.index, newIdentifier)
@@ -671,8 +672,8 @@ object BookHelp {
         chapter.getFileName("nb") // Ensure titleMD5 is initialized for the old title
         val oldPrefix = String.format("%05d-%s", chapter.index, chapter.titleMD5)
         
-        chapter.title = newTitle
-        chapter.titleMD5 = null
+        // 通过 updateTitle 统一更新标题并重置 titleMD5，再触发新 MD5 计算
+        chapter.updateTitle(newTitle)
         chapter.getFileName("nb") // Compute new titleMD5
         val newPrefix = String.format("%05d-%s", chapter.index, chapter.titleMD5)
 

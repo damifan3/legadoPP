@@ -17,6 +17,7 @@ import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.lib.theme.ThemeUtils
 import io.legado.app.lib.theme.accentColor
+import io.legado.app.model.AudioCache
 import io.legado.app.utils.getCompatColor
 import io.legado.app.utils.gone
 import io.legado.app.utils.longToastOnUi
@@ -29,7 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
 class ChapterListAdapter(context: Context, val callback: Callback) :
     DiffRecyclerAdapter<BookChapter, ItemChapterListBinding>(context) {
 
-    val cacheFileNames = hashSetOf<String>()
+    // 收拢为私有集合，统一在主线程通过 setCacheFileNames / onChapterCached 维护，避免外部直接篡改内部状态
+    private val cacheFileNames = hashSetOf<String>()
     private val displayTitleMap = ConcurrentHashMap<String, String>()
     private val handler = Handler(Looper.getMainLooper())
 
@@ -114,6 +116,54 @@ class ChapterListAdapter(context: Context, val callback: Callback) :
         return displayTitleMap[chapter.title] ?: chapter.title
     }
 
+    /**
+     * 计算章节对应的缓存判定键：有声书按「序号_清理后标题」前缀匹配，其他类型按缓存文件名匹配。
+     */
+    private fun getCacheKey(book: Book?, chapter: BookChapter): String {
+        return if (book?.isAudio == true) {
+            String.format("%05d_%s", chapter.index, AudioCache.getCleanChapterName(chapter.title))
+        } else {
+            chapter.getFileName()
+        }
+    }
+
+    /**
+     * 批量合入初始化扫描到的缓存文件名并刷新当前列表状态（需在主线程调用）。
+     */
+    fun setCacheFileNames(fileNames: Collection<String>) {
+        cacheFileNames.addAll(fileNames)
+        notifyItemRangeChanged(0, itemCount, true)
+    }
+
+    /**
+     * 响应单章缓存完成事件：记录缓存标识，同步目标条目最新标题并局部刷新对应视图。
+     * 由 Adapter 内部统一封装定位、标题同步与重绘逻辑，Fragment 仅负责转发事件。
+     */
+    fun onChapterCached(book: Book, chapter: BookChapter, isFiltered: Boolean) {
+        cacheFileNames.add(getCacheKey(book, chapter))
+        if (!isFiltered) {
+            // 非搜索状态下列表为全量章节，直接按 chapter.index 获取条目并同步标题后再局部刷新
+            getItem(chapter.index)?.let { target ->
+                updateCachedChapterAt(chapter.index, target, chapter)
+            }
+        } else {
+            // 搜索过滤状态下列表下标与 chapter.index 不一致，需遍历匹配对应章节并按实际下标刷新
+            getItems().forEachIndexed { index, bookChapter ->
+                if (bookChapter.index == chapter.index) {
+                    updateCachedChapterAt(index, bookChapter, chapter)
+                }
+            }
+        }
+    }
+
+    /**
+     * 同步已缓存章节的最新内存标题（由 BookChapter.updateTitle 自动使 titleMD5 失效），并触发局部重绘。
+     */
+    private fun updateCachedChapterAt(position: Int, target: BookChapter, latest: BookChapter) {
+        target.updateTitle(latest.title)
+        notifyItemChanged(position, true)
+    }
+
     override fun getViewBinding(parent: ViewGroup): ItemChapterListBinding {
         return ItemChapterListBinding.inflate(inflater, parent, false)
     }
@@ -127,13 +177,10 @@ class ChapterListAdapter(context: Context, val callback: Callback) :
         binding.run {
             val isDur = callback.durChapterIndex() == item.index
             val book = callback.book
-            
-            val cached = if (book?.isAudio == true) {
-                val audioPrefix = String.format("%05d_%s", item.index, io.legado.app.model.AudioCache.getCleanChapterName(item.title))
-                callback.isLocalBook || item.isVolume || cacheFileNames.contains(audioPrefix)
-            } else {
-                callback.isLocalBook || item.isVolume || cacheFileNames.contains(item.getFileName())
-            }
+
+            // 复用 getCacheKey 统一计算缓存判定键，确保与 onChapterCached 写入的格式完全一致
+            val cached = callback.isLocalBook || item.isVolume ||
+                    cacheFileNames.contains(getCacheKey(book, item))
             if (payloads.isEmpty()) {
                 if (isDur) {
                     tvChapterName.setTextColor(context.accentColor)

@@ -92,6 +92,26 @@ data class BookChapter(
     @Ignore
     @IgnoredOnParcel
     var titleMD5: String? = null
+        private set
+    //private set：仅修改该属性 setter 的可见性为 private，而 getter 仍保持与属性本身一致的 public。
+    
+    // 记录当前 titleMD5 对应的原始标题，用于在直接赋值 title 或 copy() 后兜底检测缓存是否过期
+    @Ignore
+    @IgnoredOnParcel
+    private var titleMD5Source: String? = null
+
+    /**
+     * 更新内存中的章节标题并使派生缓存 titleMD5 失效。
+     * 注意：此方法仅修改内存字段，不自动落库（如需持久化需由调用方显式调用 update()）。
+     * 任何业务修改章节标题时都应优先调用此方法，避免旧的 titleMD5 残留导致缓存文件名匹配失败。
+     */
+    fun updateTitle(newTitle: String) {
+        if (title != newTitle) {
+            title = newTitle
+            titleMD5 = null
+            titleMD5Source = null
+        }
+    }
 
     override fun putVariable(key: String, value: String?): Boolean {
         if (super.putVariable(key, value)) {
@@ -182,7 +202,9 @@ data class BookChapter(
     }
 
     private fun ensureTitleMD5Init() {
-        if (titleMD5 == null) {
+        // 除了判空外，额外校验 titleMD5Source != title，防止外部直接修改 title 或 copy() 后产生脏缓存
+        if (titleMD5 == null || titleMD5Source != title) {
+            titleMD5Source = title
             titleMD5 = MD5Utils.md5Encode16(title)
         }
     }

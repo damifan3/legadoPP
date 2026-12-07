@@ -192,8 +192,8 @@ object BookContent {
                     }
                     bookChapter.imgUrl = group2
                 }
-                bookChapter.title = title
-                bookChapter.titleMD5 = null
+                // 通过 updateTitle 同步更新标题并失效 titleMD5，再调用 update() 落库
+                bookChapter.updateTitle(title)
                 bookChapter.update()
             }
         }
