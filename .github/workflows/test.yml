@@ -186,7 +186,7 @@ jobs:
           UPDATE_LOG_JSON: ${{ needs.prepare.outputs.updateLog_content }}
         run: |
           echo "将Beta日志追加到updateLog.md头部"
-          # 使用 printf + 环境变量传入 jq 解码，避免直接展开 ${{ ... }} 且规避 echo 对 -n/-e 前缀的误解析
+          # 使用 printf + 环境变量传入 jq 解码，避免直接内联模板表达式且规避 echo 对 -n/-e 前缀的误解析
           BETA_LOG=$(printf '%s\n' "$UPDATE_LOG_JSON" | jq -r .)
           CURRENT_DATE=$(date -d "8 hour" -u +"%Y-%m-%d %H:%M")
           HEADER="## Beta版更新 ($CURRENT_DATE)"
