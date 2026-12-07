@@ -181,20 +181,24 @@ jobs:
 
       - name: Prepend Beta Changelog
         if: needs.prepare.outputs.updateLog_updated != 'yes'
+        env:
+          # 通过环境变量传递 JSON 字符串，防止提交信息中的单引号(')、括号()或反引号等字符在 bash 脚本展开时破坏引号边界导致语法错误/命令注入
+          UPDATE_LOG_JSON: ${{ needs.prepare.outputs.updateLog_content }}
         run: |
           echo "将Beta日志追加到updateLog.md头部"
-          BETA_LOG=$(echo '${{ needs.prepare.outputs.updateLog_content }}' | jq -r .)
+          # 使用 printf + 环境变量传入 jq 解码，避免直接展开 ${{ ... }} 且规避 echo 对 -n/-e 前缀的误解析
+          BETA_LOG=$(printf '%s\n' "$UPDATE_LOG_JSON" | jq -r .)
           CURRENT_DATE=$(date -d "8 hour" -u +"%Y-%m-%d %H:%M")
           HEADER="## Beta版更新 ($CURRENT_DATE)"
           TEMP_FILE=$(mktemp)
-          echo "$HEADER" > $TEMP_FILE
-          echo "$BETA_LOG" >> $TEMP_FILE
-          echo "" >> $TEMP_FILE
-          cat $GITHUB_WORKSPACE/app/src/main/assets/updateLog.md >> $TEMP_FILE
-          mv $TEMP_FILE $GITHUB_WORKSPACE/app/src/main/assets/updateLog.md
+          printf '%s\n' "$HEADER" > "$TEMP_FILE"
+          printf '%s\n' "$BETA_LOG" >> "$TEMP_FILE"
+          printf '\n' >> "$TEMP_FILE"
+          cat "$GITHUB_WORKSPACE/app/src/main/assets/updateLog.md" >> "$TEMP_FILE"
+          mv "$TEMP_FILE" "$GITHUB_WORKSPACE/app/src/main/assets/updateLog.md"
 
       - name: Build With Gradle
-        continue-on-error: true
+        # continue-on-error: true  # 移除 continue-on-error: true，让 Gradle 报错时立即红叉中止，直接展现堆栈
         run: |
           if [ "${{ env.type }}" == 'release' ]; then
             typeName="原包名"
