@@ -104,6 +104,20 @@ class ChapterListFragment : VMBaseFragment<TocViewModel>(R.layout.fragment_chapt
         }
     }
 
+    /**
+     * 同步已下载章节的最新标题并清空 titleMD5 缓存。
+     * 当书源正文规则配置了章节名称规则（contentRule.title）时，下载保存阶段会改写数据库中的章节标题
+     * 并按新标题生成缓存文件名；若不将新标题同步给 Adapter 内存中的对应条目并重置 titleMD5，
+     * Adapter 在局部刷新时仍会按旧标题计算文件名，导致无法命中 cacheFileNames、云朵图标不消失。
+     */
+    private fun syncChapterTitle(target: BookChapter, latest: BookChapter) {
+        if (target.title != latest.title) {
+            target.title = latest.title
+            // 置空 titleMD5，促使后续调用 getFileName() 时基于最新 title 重新计算 MD5
+            target.titleMD5 = null
+        }
+    }
+
     override fun observeLiveBus() {
         observeEvent<Pair<Book, BookChapter>>(EventBus.SAVE_CONTENT) { (book, chapter) ->
             viewModel.bookData.value?.bookUrl?.let { bookUrl ->
@@ -114,10 +128,16 @@ class ChapterListFragment : VMBaseFragment<TocViewModel>(R.layout.fragment_chapt
                         adapter.cacheFileNames.add(chapter.getFileName())
                     }
                     if (viewModel.searchKey.isNullOrEmpty()) {
+                        // 非搜索状态下列表为全量章节，直接按 chapter.index 获取条目并同步标题后再局部刷新
+                        adapter.getItem(chapter.index)?.let { bookChapter ->
+                            syncChapterTitle(bookChapter, chapter)
+                        }
                         adapter.notifyItemChanged(chapter.index, true)
                     } else {
                         adapter.getItems().forEachIndexed { index, bookChapter ->
                             if (bookChapter.index == chapter.index) {
+                                // 搜索过滤状态下同步命中条目的标题与 titleMD5，再按搜索结果中的实际下标刷新
+                                syncChapterTitle(bookChapter, chapter)
                                 adapter.notifyItemChanged(index, true)
                             }
                         }
