@@ -84,10 +84,13 @@ import io.legado.app.ui.book.read.config.ReadStyleDialog
 import io.legado.app.ui.book.read.config.TipConfigDialog.Companion.TIP_COLOR
 import io.legado.app.ui.book.read.config.TipConfigDialog.Companion.TIP_DIVIDER_COLOR
 import io.legado.app.ui.book.read.page.ContentTextView
+import io.legado.app.ui.book.read.page.PageView
 import io.legado.app.ui.book.read.page.ReadView
 import io.legado.app.ui.book.read.page.delegate.ScrollPageDelegate
 import io.legado.app.ui.book.read.page.entities.PageDirection
 import io.legado.app.ui.book.read.page.entities.TextPage
+import io.legado.app.ui.book.read.page.entities.TextPos
+import io.legado.app.ui.book.read.page.entities.column.TextBaseColumn
 import io.legado.app.ui.book.read.page.provider.ChapterProvider
 import io.legado.app.ui.book.read.page.provider.LayoutProgressListener
 import io.legado.app.ui.book.searchContent.SearchContentActivity
@@ -878,19 +881,24 @@ class ReadBookActivity : BaseReadBookActivity(),
     override fun onMenuItemSelected(itemId: Int): Boolean {
         when (itemId) {
             R.id.menu_edit_content -> {
-                val selectStartPos = binding.readView.curPage.selectStartPos
-                val lineIndex = selectStartPos.lineIndex
-                var targetPos = ReadBook.durChapterPos
-                if (lineIndex >= 0) {
-                    // 提取到长按文字时所选游标的具体行信息。
-                    val line = binding.readView.curPage.textPage.getLine(lineIndex)
-                    // 获取所在行的基础偏移 line.chapterPosition，再加上选中游标在当前行的内部偏移量 selectStartPos.columnIndex，
-                    // 两者相加得出了排版层最精确无误的光标定位点。
-                    targetPos = line.chapterPosition + selectStartPos.columnIndex
-                }
+                val curPage = binding.readView.curPage
+                // 保持弹窗显示起点在选区起点，同时计算选区终点之后的位置用于定位输入光标
+                val startChapterPos = calcChapterPos(
+                    curPage,
+                    curPage.selectStartPos,
+                    includeTargetColumn = false
+                )
+                val endChapterPos = calcChapterPos(
+                    curPage,
+                    curPage.selectEndPos,
+                    includeTargetColumn = true
+                )
                 val dialog = ContentEditDialog()
-                dialog.arguments = android.os.Bundle().apply {
-                    putInt("chapterPos", targetPos)
+                dialog.arguments = Bundle().apply {
+                    putInt("chapterPos", startChapterPos)
+                    putInt("cursorChapterPos", endChapterPos)
+                    // 标记来自正文长按选区菜单，弹窗打开后自动放置光标并调起输入法
+                    putBoolean("showSoftInput", true)
                 }
                 showDialogFragment(dialog)
                 return true
@@ -953,6 +961,51 @@ class ReadBookActivity : BaseReadBookActivity(),
     override fun onMenuActionFinally() = binding.run {
         textActionMenu.dismiss()
         readView.cancelSelect()
+    }
+
+    /**
+     * 将阅读页的选区排版坐标 TextPos 换算为排版层章节字符偏移量（包含标题）
+     * @param curPage 当前阅读页视图
+     * @param textPos 选区起止位置（relativePagePos / lineIndex / columnIndex）
+     * @param includeTargetColumn true 表示落到该字符列之后（选区终点光标），false 表示落到该字符列之前（选区起点滚动）
+     */
+    private fun calcChapterPos(
+        curPage: PageView,
+        textPos: TextPos,
+        includeTargetColumn: Boolean
+    ): Int {
+        // 未处于有效行选区时，回退到当前阅读进度位置
+        if (textPos.lineIndex < 0) return ReadBook.durChapterPos
+        // 滚动翻页模式下选区可能落在 relativePage(1) 或 relativePage(2)，必须按 relativePagePos 取对应页
+        val selectPage = curPage.relativePage(textPos.relativePagePos)
+        if (selectPage.chapterIndex == ReadBook.durChapterIndex && selectPage.lineSize > 0) {
+            val line = selectPage.getLine(textPos.lineIndex)
+            // 计算行内需要累加到的最大列下标：终点包含自身列，起点则只累加其前方列
+            val endColIndex = if (includeTargetColumn) {
+                minOf(textPos.columnIndex, line.columns.lastIndex)
+            } else {
+                minOf(textPos.columnIndex - 1, line.columns.lastIndex)
+            }
+            var charOffsetInLine = 0
+            for (i in 0..endColIndex) {
+                val column = line.columns[i]
+                charOffsetInLine += if (column is TextBaseColumn) {
+                    // 兼容 Emoji 代理对或组合字符等单列多 Char 的情况
+                    column.charData.length
+                } else {
+                    // 图片等非文本列在章节字符串中固定占 1 个占位字符
+                    1
+                }
+            }
+            return line.chapterPosition + charOffsetInLine
+        }
+        if (selectPage.chapterIndex > ReadBook.durChapterIndex) {
+            // 滚动模式下选区跨入下一章时，编辑窗口仍对应当前章，因此位置收敛到当前章末尾
+            return ReadBook.curTextChapter?.lastPage?.let {
+                it.chapterPosition + it.charSize
+            } ?: ReadBook.durChapterPos
+        }
+        return ReadBook.durChapterPos
     }
 
     private fun speak(text: String) {

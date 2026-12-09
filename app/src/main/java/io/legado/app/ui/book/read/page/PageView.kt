@@ -507,5 +507,9 @@ class PageView(context: Context) : FrameLayout(context) {
 
     val selectedText: String get() = binding.contentTextView.getSelectedText()
 
+    /** 选择区域的开头 */
     val selectStartPos get() = binding.contentTextView.selectStart
+
+    // 当前页选区结束位置（供长按菜单编辑等功能精确定位到选中内容之后）
+    val selectEndPos get() = binding.contentTextView.selectEnd
 }

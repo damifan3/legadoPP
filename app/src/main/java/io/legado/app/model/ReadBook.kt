@@ -65,10 +65,12 @@ object ReadBook : CoroutineScope by MainScope() {
     var chapterSize = 0
     var simulatedChapterSize = 0
     var durChapterIndex = 0
+    /** 当前阅读进度在本章内的默认偏移量 */
     var durChapterPos = 0
     var isLocalBook = true
     var chapterChanged = false
     var prevTextChapter: TextChapter? = null
+    /** 当前章节排版后的完整对象（包含所有页 pages） */
     var curTextChapter: TextChapter? = null
     var nextTextChapter: TextChapter? = null
     var bookSource: BookSource? = null

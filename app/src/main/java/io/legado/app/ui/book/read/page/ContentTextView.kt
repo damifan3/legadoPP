@@ -50,7 +50,8 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
     private var callBack: CallBack
     private val visibleRect = ChapterProvider.visibleRect
     val selectStart = TextPos(0, -1, -1)
-    private val selectEnd = TextPos(0, -1, -1)
+    // 选区结束字符的位置（闭区间，包含该位置对应的字符列；公开供外部定位选区末尾之后的光标）
+    val selectEnd = TextPos(0, -1, -1)
     var textPage: TextPage = TextPage()
         private set
     var isMainView = false

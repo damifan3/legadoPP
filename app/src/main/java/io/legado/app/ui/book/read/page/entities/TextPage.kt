@@ -26,7 +26,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 页面信息
+ * 页面信息 根据 textPos.relativePagePos 取出来的那一页对象。
+ * @property chapterIndex 这一页属于第几章
+ * @property lineSize 表示这一页有多少行
  */
 @Keep
 @Suppress("unused", "MemberVisibilityCanBePrivate")

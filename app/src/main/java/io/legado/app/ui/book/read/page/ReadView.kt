@@ -63,6 +63,8 @@ class ReadView(context: Context, attrs: AttributeSet) :
         }
     override var isScroll = false
     val prevPage by lazy { PageView(context) }
+
+    /** 当前页 */
     val curPage by lazy { PageView(context) }
     val nextPage by lazy { PageView(context) }
     val defaultAnimationSpeed = 300

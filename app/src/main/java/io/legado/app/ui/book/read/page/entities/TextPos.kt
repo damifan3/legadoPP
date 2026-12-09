@@ -4,6 +4,9 @@ import androidx.annotation.Keep
 
 /**
  * 位置信息
+ * @property relativePagePos 相对当前页的页码偏移，0=当前页 1=下一页
+ * @property lineIndex 这一页里的第几行
+ * @property columnIndex 这一行里的第几列
  */
 @Keep
 @Suppress("unused")
