@@ -2,6 +2,7 @@ package io.legado.app.service
 
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.lifecycle.lifecycleScope
 import io.legado.app.R
 import io.legado.app.base.BaseService
@@ -45,6 +46,8 @@ class CacheBookService : BaseService() {
     private var cachePool =
         Executors.newFixedThreadPool(min(threadCount, AppConst.MAX_THREAD)).asCoroutineDispatcher()
     private var downloadJob: Job? = null
+    // 定时刷新通知栏进度与发送 UP_DOWNLOAD 事件的协程句柄，用于在服务停止或销毁时及时取消，防止异步竞态重发通知
+    private var upNotificationJob: Job? = null
     private var notificationContent = appCtx.getString(R.string.service_starting)
     private var mutex = Mutex()
     private val notificationBuilder by lazy {
@@ -65,7 +68,8 @@ class CacheBookService : BaseService() {
     override fun onCreate() {
         super.onCreate()
         isRun = true
-        lifecycleScope.launch {
+        // 保存定时刷新通知协程的 Job 引用，便于在下载完成或服务销毁时显式取消
+        upNotificationJob = lifecycleScope.launch {
             while (isActive) {
                 delay(1000)
                 notificationContent = CacheBook.downloadSummary
@@ -88,20 +92,29 @@ class CacheBookService : BaseService() {
                 IntentAction.remove -> removeDownload(intent.getStringExtra("bookUrl"))
                 // 用户点击取消按钮？
                 IntentAction.stop -> {
-                    io.legado.app.constant.AppLog.put("ZombieTask Log: CacheBookService received IntentAction.stop. Calling stopSelf()", null, false)
+                    AppLog.put("ZombieTask Log: CacheBookService received IntentAction.stop. Calling stopSelf()", null, false)
                     stopSelf()
                 }
             }
         }
+        //将服务升级为前台服务？
         return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onDestroy() {
-        io.legado.app.constant.AppLog.put("ZombieTask Log: CacheBookService.onDestroy() started", null, false)
+        AppLog.put("ZombieTask Log: CacheBookService.onDestroy() started", null, false)
+        // 1. 先标记服务已停止并取消所有后台/刷新协程，阻止后续任何通知更新调用
         isRun = false
+        upNotificationJob?.cancel()
+        downloadJob?.cancel()
         cachePool.close()
         CacheBook.close()// 注意这里
+        // 2. 显式移除前台服务状态并撤销通知（不能仅依赖 super.onDestroy()，因为 upCacheBookNotification() 通过 notify() 更新过常驻通知，部分系统在销毁时不会自动清除）
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        notificationManager.cancel(NotificationId.CacheBookService)
         super.onDestroy()// 系统销毁服务，撤销通知栏
+        // 3. 在 lifecycleScope 随 super.onDestroy() 彻底取消后再次兜底撤销通知，防止临界竞态下刚发出的通知残留
+        notificationManager.cancel(NotificationId.CacheBookService)
         postEvent(EventBus.UP_DOWNLOAD, "")
     }
 
@@ -176,11 +189,15 @@ class CacheBookService : BaseService() {
         downloadJob?.cancel()
         downloadJob = lifecycleScope.launch(cachePool) {
             CacheBook.startProcessJob(cachePool)
+            // 所有缓存任务完成后，先取消每秒刷新通知的协程再调用 stopSelf()，缩小多线程切换期间的竞态窗口
+            upNotificationJob?.cancel()
             stopSelf()
         }
     }
 
     private fun upCacheBookNotification() {
+        // 服务已停止或正在销毁时禁止再通过 notify() 发送常驻通知，避免制造无法划掉的僵尸通知
+        if (!isRun) return
         notificationBuilder.setContentText(notificationContent)
         val notification = notificationBuilder.build()
         notificationManager.notify(NotificationId.CacheBookService, notification)
@@ -188,6 +205,7 @@ class CacheBookService : BaseService() {
 
     /**
      * 更新通知
+     * super.onStartCommand 内部会调用重写后的这个，是多态
      */
     override fun startForegroundNotification() {
         notificationBuilder.setContentText(notificationContent)

@@ -117,7 +117,10 @@ object BookController {
     }
 
     /**
-     * 更新目录
+     * 更新目录-无界面的同步数据接口（Controller 层）
+     *
+     * 面向 Web 服务、外部应用（ContentProvider）和后台定时任务 的同步目录刷新入口。它不依赖任何 UI、Activity 生命周期或 ViewModel
+     * 接收参数 Map，通过 runBlocking 同步拉取目录并写入数据库，最后统一返回 ReturnData。
      */
     fun refreshToc(parameters: Map<String, List<String>>): ReturnData {
         val returnData = ReturnData()
