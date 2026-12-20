@@ -128,7 +128,47 @@
             android:layout_height="wrap_content" />
     </LinearLayout>
 
-    <!-- 未购 VIP 章节等待小时数（仅在同时开启“缓存新章节”与“智能过滤”时显示） -->
+    <!-- 按时间自动解锁开关（仅在同时开启“缓存新章节”与“智能过滤”时显示） -->
+    <LinearLayout
+        android:id="@+id/ll_cache_unlock_by_age"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingEnd="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/auto_task_cache_unlock_by_age"
+                android:textColor="@color/primaryText"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/auto_task_cache_unlock_by_age_desc"
+                android:textColor="@color/secondaryText"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switch_cache_unlock_by_age"
+            style="@style/Widget.AppCompat.CompoundButton.Switch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <!-- 未购 VIP 章节等待小时数（仅在同时开启“缓存新章节”、“智能过滤”与“按时间自动解锁”时显示） -->
     <LinearLayout
         android:id="@+id/ll_cache_min_age"
         android:layout_width="match_parent"

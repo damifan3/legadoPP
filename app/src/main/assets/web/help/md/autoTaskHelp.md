@@ -52,7 +52,8 @@
       "cache": {               // 可选：缓存配置
           "enable": true,      // 是否自动缓存章节 (默认 false)
           "smartFilter": true, // 可选：智能过滤暂不可读章节并启用水位线+延迟解锁池 (默认 false)
-          "minAgeHours": 48    // 可选：未购 VIP 章节等待小时数，到期/已购/已共享后自动补缓存 (默认 48)
+          "unlockByAge": true, // 可选：开启 smartFilter 时是否允许满 minAgeHours 小时后自动视为解锁 (默认 true，设为 false 则仅按免费/共享/已购状态放行)
+          "minAgeHours": 48    // 可选：未购 VIP 章节等待小时数，仅在 unlockByAge 为 true 时生效 (默认 48)
       },
       "purchase": {            // 可选：自动购买配置
           "enable": true,      // 是否自动购买新增的 VIP 章节 (默认 false)

@@ -40,7 +40,7 @@ data class AutoTaskCacheWatermark(
  * 单本书的智能缓存追踪状态。
  *
  * @property watermark 上次定时任务处理到的目录末尾锚点；首次启用时为 null
- * @property pendingUrls 暂不可读（VIP 且未购且未满指定小时数）而延迟等待的章节 URL 集合（不计重试次数）
+ * @property pendingUrls 暂不可读（VIP 且未购；开启时间解锁时且未满指定小时数）而延迟等待的章节 URL 集合（不计重试次数）
  * @property verifyingUrls 已派发给 CacheBook 但尚未在下一次任务中确认本地落盘的章节映射（URL -> 已派发次数）
  */
 data class AutoTaskCacheState(
@@ -170,9 +170,10 @@ object AutoTaskCachePlanner {
      * @param beforeUrls 本次刷新前本地数据库已有的章节 URL 集合
      * @param previousState 上一次保存的追踪状态
      * @param hasLocalContent 本地是否已存在该章节缓存文件的判定函数
-     * @param minAgeHours 未购 VIP 章节需要等待的最小小时数，默认 48 小时
+     * @param minAgeHours 未购 VIP 章节需要等待的最小小时数，默认 48 小时（仅在 `unlockByAge = true` 时生效）
      * @param maxVerifyRetries 可读章节派发后的最大重试确认次数，默认 3 次
      * @param nowMs 当前时间戳（毫秒），默认取系统时间；支持注入以方便单元测试
+     * @param unlockByAge 是否启用“超过指定小时数后视为解锁”的时间放行规则；设为 `false` 时仅放行免费/共享或已购章节
      * @return 本次待缓存章节列表与最新追踪状态（当前待解锁数量可直接取 `nextState.pendingUrls.size`）
      */
     fun plan(
@@ -182,7 +183,8 @@ object AutoTaskCachePlanner {
         hasLocalContent: (BookChapter) -> Boolean,
         minAgeHours: Int = DEFAULT_MIN_AGE_HOURS,
         maxVerifyRetries: Int = DEFAULT_MAX_VERIFY_RETRIES,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        unlockByAge: Boolean = true
     ): PlanResult {
         val safeMinAgeHours = minAgeHours.coerceAtLeast(0)
         val safeMaxRetries = maxVerifyRetries.coerceAtLeast(1)
@@ -230,7 +232,7 @@ object AutoTaskCachePlanner {
                 return@forEachIndexed
             }
 
-            if (isChapterCacheable(chapter, safeMinAgeHours, nowMs)) {
+            if (isChapterCacheable(chapter, safeMinAgeHours, nowMs, unlockByAge)) {
                 // 已满足可读条件：检查此前是否已连续派发过多次仍未落盘
                 //如果章节在 previousVerifying 中，取值；如果不在，则之前没尝试过下载，置0
                 val previousAttempts = previousVerifying[chapterUrl] ?: 0
@@ -240,7 +242,7 @@ object AutoTaskCachePlanner {
                 }
                 // 若 previousAttempts >= safeMaxRetries，则不再加入 nextVerifyingUrls，停止无限重试
             } else {
-                // 暂不可读（VIP 且未购买且未满 minAgeHours）：不下载、不计重试次数，留在延迟解锁池等待后续补缓存
+                // 暂不可读（未购 VIP 且未满足时间解锁条件，或已关闭按时间自动解锁）：不下载、不计重试次数，留在延迟解锁池等待后续补缓存
                 nextPendingUrls.add(chapterUrl)
             }
         }
@@ -270,25 +272,39 @@ object AutoTaskCachePlanner {
     /**
      * 判定单个章节在当前时刻是否可以安全缓存（不会缓存到未解锁提示语）。
      *
-     * 判定规则：
+     * 判定规则（按优先级从高到低）：
      * 1. `!chapter.isVip`：免费章节，或书源已标记为共享（如起点知秋源将 🍎 共享章设为 isVip = false）→ 可缓存；
      * 2. `chapter.isPay`：用户账号已购买（🔑）或刚通过自动购买解锁 → 可缓存；
-     * 3. 其余未购 VIP 章节：解析 `chapter.tag` 中的发布时间戳：
-     *    - 若无法解析出时间戳：为避免永久卡死在延迟池，按可缓存处理；
-     *    - 若已距今达到或超过 `minAgeHours` 小时 → 可缓存；
-     *    - 否则（仍在限制时间内）→ 暂不可缓存。
+     * 3. 若 `!unlockByAge`（已关闭“按时间自动解锁”）：其余未购 VIP 章节一律拦截等待，不解析 `tag` 时间戳；
+     * 4. 若 `unlockByAge == true`：
+     *    - 若 `minAgeHours <= 0`：不额外等待，直接放行；
+     *    - 解析 `chapter.tag` 中的发布时间戳：
+     *      - 若无法解析出时间戳：为兼容老旧无时间书源，避免永久卡死在延迟池，按可缓存处理；
+     *      - 若已距今达到或超过 `minAgeHours` 小时 → 可缓存；
+     *      - 否则（仍在限制时间内）→ 暂不可缓存。
      *
      * @param chapter 待判定的章节对象
-     * @param minAgeHours 未购 VIP 章节的最小等待小时数
+     * @param minAgeHours 未购 VIP 章节的最小等待小时数（仅在 `unlockByAge = true` 时生效）
      * @param nowMs 当前时间戳（毫秒）
+     * @param unlockByAge 是否允许超过 `minAgeHours` 小时后自动视为已解锁，默认为 `true`
      * @return true 表示当前可安全缓存，false 表示应延迟等待
      */
     fun isChapterCacheable(
         chapter: BookChapter,
         minAgeHours: Int = DEFAULT_MIN_AGE_HOURS,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        unlockByAge: Boolean = true
     ): Boolean {
-        if (!chapter.isVip || chapter.isPay || minAgeHours <= 0) {
+        // 1. 免费/已共享（!isVip）或已购买（isPay）章节，始终可安全缓存
+        if (!chapter.isVip || chapter.isPay) {
+            return true
+        }
+        // 2. 关闭“按时间自动解锁”后，未购 VIP 章节一律等待（即使无时间戳或 minAgeHours <= 0 也不放行）
+        if (!unlockByAge) {
+            return false
+        }
+        // 3. 开启时间解锁且等待小时数 <= 0 时，保持原语义：不额外等待直接放行
+        if (minAgeHours <= 0) {
             return true
         }
         val publishTimeMs = parseChapterTimestampMs(chapter.tag) ?: return true

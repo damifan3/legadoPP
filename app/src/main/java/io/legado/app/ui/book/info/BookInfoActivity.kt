@@ -1350,12 +1350,17 @@ class BookInfoActivity :
 
     /**
      * 书籍定时任务配置数据类
+     *
+     * @property smartCacheFilter 是否开启智能过滤暂不可读章节（启用水位线与延迟解锁池）
+     * @property cacheUnlockByAge 开启智能过滤时，是否允许未购 VIP 章节超过 [cacheMinAgeHours] 小时后视为解锁
+     * @property cacheMinAgeHours 未购 VIP 章节等待的最小小时数（仅在 [cacheUnlockByAge] 为 true 时生效）
      */
     private data class BookAutoTaskConfig(
         val enabled: Boolean,
         val notifyEnabled: Boolean,
         val cacheEnabled: Boolean,
         val smartCacheFilter: Boolean,
+        val cacheUnlockByAge: Boolean,
         val cacheMinAgeHours: Int,
         val autoPay: Boolean,
         val autoPayMaxCount: Int,
@@ -1391,19 +1396,23 @@ class BookInfoActivity :
         dialogBinding.switchNotify.isChecked = config.notifyEnabled
         dialogBinding.switchCache.isChecked = config.cacheEnabled
         dialogBinding.switchSmartCache.isChecked = config.smartCacheFilter
+        dialogBinding.switchCacheUnlockByAge.isChecked = config.cacheUnlockByAge
         dialogBinding.editCacheMinAgeHours.setText(config.cacheMinAgeHours.toString())
         dialogBinding.switchAutoPay.isChecked = config.autoPay
         dialogBinding.editAutoPayMax.setText(config.autoPayMaxCount.toString())
         dialogBinding.editInterval.setText(config.intervalHours.toString())
 
-        // 联动控制“智能过滤”、“延迟小时数”和“最大购买数”区域的可见性
+        // 三级联动控制“智能过滤” -> “按时间自动解锁” -> “延迟小时数”区域，以及“最大购买数”区域的可见性
         val updateSmartCacheVisibility = {
             val cacheOn = dialogBinding.switchCache.isChecked
             val smartOn = cacheOn && dialogBinding.switchSmartCache.isChecked
+            val unlockByAgeOn = smartOn && dialogBinding.switchCacheUnlockByAge.isChecked
             dialogBinding.llSmartCache.visibility =
                 if (cacheOn) android.view.View.VISIBLE else android.view.View.GONE
-            dialogBinding.llCacheMinAge.visibility =
+            dialogBinding.llCacheUnlockByAge.visibility =
                 if (smartOn) android.view.View.VISIBLE else android.view.View.GONE
+            dialogBinding.llCacheMinAge.visibility =
+                if (unlockByAgeOn) android.view.View.VISIBLE else android.view.View.GONE
         }
         val updateAutoPayVisibility = {
             val autoPayOn = dialogBinding.switchAutoPay.isChecked
@@ -1414,6 +1423,7 @@ class BookInfoActivity :
         updateAutoPayVisibility()
         dialogBinding.switchCache.setOnCheckedChangeListener { _, _ -> updateSmartCacheVisibility() }
         dialogBinding.switchSmartCache.setOnCheckedChangeListener { _, _ -> updateSmartCacheVisibility() }
+        dialogBinding.switchCacheUnlockByAge.setOnCheckedChangeListener { _, _ -> updateSmartCacheVisibility() }
         dialogBinding.switchAutoPay.setOnCheckedChangeListener { _, _ -> updateAutoPayVisibility() }
 
         alert(R.string.auto_task_book_update) {
@@ -1426,6 +1436,7 @@ class BookInfoActivity :
                 val notifyEnabled = dialogBinding.switchNotify.isChecked
                 val cacheEnabled = dialogBinding.switchCache.isChecked
                 val smartCacheFilter = dialogBinding.switchSmartCache.isChecked
+                val cacheUnlockByAge = dialogBinding.switchCacheUnlockByAge.isChecked
                 val cacheMinAgeHours = dialogBinding.editCacheMinAgeHours.text?.toString()?.trim()
                     ?.toIntOrNull()
                     ?.coerceAtLeast(1)
@@ -1439,6 +1450,7 @@ class BookInfoActivity :
                     notifyEnabled = notifyEnabled,
                     cacheEnabled = cacheEnabled,
                     smartCacheFilter = smartCacheFilter,
+                    cacheUnlockByAge = cacheUnlockByAge,
                     cacheMinAgeHours = cacheMinAgeHours,
                     autoPay = autoPay,
                     autoPayMaxCount = autoPayMaxCount
@@ -1477,6 +1489,8 @@ class BookInfoActivity :
                 notifyEnabled = true,
                 cacheEnabled = false,
                 smartCacheFilter = false,
+                // 新建任务默认开启按时间自动解锁，与现有 minAgeHours = 48 默认行为保持一致
+                cacheUnlockByAge = true,
                 cacheMinAgeHours = defaultMinAgeHours,
                 autoPay = false,
                 autoPayMaxCount = 10,
@@ -1489,6 +1503,7 @@ class BookInfoActivity :
         var notifyEnabled = true
         var cacheEnabled = false
         var smartCacheFilter = false
+        var cacheUnlockByAge = true
         var cacheMinAgeHours = defaultMinAgeHours
         var autoPay = false
         var autoPayMaxCount = 10
@@ -1506,6 +1521,8 @@ class BookInfoActivity :
                     notifyEnabled = readBoolean(notify, "enable", true)
                     cacheEnabled = readBoolean(cache, "enable", false)
                     smartCacheFilter = readBoolean(cache, "smartFilter", false)
+                    // 缺省为 true，兼容未包含 unlockByAge 字段的旧版定时任务脚本
+                    cacheUnlockByAge = readBoolean(cache, "unlockByAge", true)
                     cacheMinAgeHours = readInt(cache, "minAgeHours", defaultMinAgeHours)
                         .coerceAtLeast(1)
                     autoPay = readBoolean(purchase, "enable", false)
@@ -1524,6 +1541,7 @@ class BookInfoActivity :
             notifyEnabled = notifyEnabled,
             cacheEnabled = cacheEnabled,
             smartCacheFilter = smartCacheFilter,
+            cacheUnlockByAge = cacheUnlockByAge,
             cacheMinAgeHours = cacheMinAgeHours,
             autoPay = autoPay,
             autoPayMaxCount = autoPayMaxCount,
@@ -1540,6 +1558,7 @@ class BookInfoActivity :
         notifyEnabled: Boolean,
         cacheEnabled: Boolean,
         smartCacheFilter: Boolean,
+        cacheUnlockByAge: Boolean,
         cacheMinAgeHours: Int,
         autoPay: Boolean,
         autoPayMaxCount: Int
@@ -1551,6 +1570,7 @@ class BookInfoActivity :
         val cache = linkedMapOf<String, Any?>(
             "enable" to cacheEnabled,
             "smartFilter" to smartCacheFilter,
+            "unlockByAge" to cacheUnlockByAge,
             "minAgeHours" to cacheMinAgeHours
         )
         val purchase = linkedMapOf<String, Any?>(

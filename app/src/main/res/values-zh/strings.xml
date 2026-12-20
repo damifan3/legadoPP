@@ -1291,7 +1291,9 @@
     <string name="auto_task_notify_switch">通知</string>
     <string name="auto_task_cache_switch">缓存新章节</string>
     <string name="auto_task_cache_smart_filter">智能过滤暂不可读章节</string>
-    <string name="auto_task_cache_smart_filter_desc">跳过未购且未满指定小时数的 VIP 章，到期或已购后自动补缓存</string>
+    <string name="auto_task_cache_smart_filter_desc">跳过暂不可读的未购 VIP 章，已购或解锁后自动补缓存</string>
+    <string name="auto_task_cache_unlock_by_age">按时间自动解锁</string>
+    <string name="auto_task_cache_unlock_by_age_desc">关闭后仅缓存免费、已共享或已购章节，不按发布时间放行</string>
     <string name="auto_task_cache_min_age_hours">延迟缓存小时数</string>
     <string name="auto_task_interval">间隔（小时）</string>
 

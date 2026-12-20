@@ -151,10 +151,12 @@ object AutoTaskProtocol {
         val notifyEnabled = notifyObj?.let { getBoolean(it, "enable", defaultValue = true) } ?: false
         val notifyMin = notifyObj?.let { getInt(it, "minCount") } ?: 1
 
-        // 解析缓存配置（smartFilter 与 minAgeHours 为方案 A 新增可选字段，默认关闭以兼容普通书源）
+        // 解析缓存配置（smartFilter、unlockByAge 与 minAgeHours 为智能缓存可选字段，默认关闭 smartFilter 以兼容普通书源）
         val cacheObj = getMap(action, "cache")
         val cacheEnabled = cacheObj?.let { getBoolean(it, "enable", defaultValue = false) } ?: false
         val smartCacheFilter = cacheObj?.let { getBoolean(it, "smartFilter", defaultValue = false) } ?: false
+        // 是否启用“按时间自动解锁”：缺省为 true，保证兼容未显式配置该字段的旧任务脚本
+        val cacheUnlockByAge = cacheObj?.let { getBoolean(it, "unlockByAge", defaultValue = true) } ?: true
         val cacheMinAgeHours = cacheObj
             ?.let { getInt(it, "minAgeHours") }
             ?.coerceAtLeast(1)
@@ -254,7 +256,8 @@ object AutoTaskProtocol {
                     beforeUrls = beforeUrls,
                     previousState = previousState,
                     hasLocalContent = hasLocalContent,
-                    minAgeHours = cacheMinAgeHours
+                    minAgeHours = cacheMinAgeHours,
+                    unlockByAge = cacheUnlockByAge
                 )
                 AutoTaskCacheStateStore.save(bookUrl, planResult.nextState)
 
