@@ -88,6 +88,79 @@
             android:layout_height="wrap_content" />
     </LinearLayout>
 
+    <!-- 方案 A：智能过滤暂不可读章节开关（仅在开启“缓存新章节”时显示） -->
+    <LinearLayout
+        android:id="@+id/ll_smart_cache"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingEnd="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/auto_task_cache_smart_filter"
+                android:textColor="@color/primaryText"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/auto_task_cache_smart_filter_desc"
+                android:textColor="@color/secondaryText"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switch_smart_cache"
+            style="@style/Widget.AppCompat.CompoundButton.Switch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <!-- 未购 VIP 章节等待小时数（仅在同时开启“缓存新章节”与“智能过滤”时显示） -->
+    <LinearLayout
+        android:id="@+id/ll_cache_min_age"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/auto_task_cache_min_age_hours"
+            android:textColor="@color/primaryText"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@+id/edit_cache_min_age_hours"
+            android:layout_width="72dp"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_edit"
+            android:hint="48"
+            android:importantForAutofill="no"
+            android:inputType="number"
+            android:maxLength="4"
+            android:paddingLeft="6dp"
+            android:paddingRight="6dp"
+            android:textColor="@color/primaryText"
+            android:textSize="14sp" />
+    </LinearLayout>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -110,12 +183,15 @@
             android:layout_height="wrap_content" />
     </LinearLayout>
 
+    <!-- 自动购买单次最大章节数（仅在开启“自动购买”时显示） -->
     <LinearLayout
+        android:id="@+id/ll_auto_pay_max"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:visibility="gone">
 
         <TextView
             android:layout_width="0dp"

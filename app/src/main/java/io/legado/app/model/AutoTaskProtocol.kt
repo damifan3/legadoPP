@@ -24,6 +24,8 @@ import io.legado.app.constant.NotificationId
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.help.book.BookHelp
+import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isLocal
 import io.legado.app.constant.AppLog
 import io.legado.app.model.localBook.LocalBook
@@ -138,7 +140,7 @@ object AutoTaskProtocol {
         }
 
         // 获取刷新后的章节列表
-        val afterList = appDb.bookChapterDao.getChapterList(bookUrl)
+        var afterList = appDb.bookChapterDao.getChapterList(bookUrl)
         
         // 找出新增的章节（本次刷新新出现的章节）
         val newChapters = afterList.filter { it.url !in beforeUrls }
@@ -149,9 +151,14 @@ object AutoTaskProtocol {
         val notifyEnabled = notifyObj?.let { getBoolean(it, "enable", defaultValue = true) } ?: false
         val notifyMin = notifyObj?.let { getInt(it, "minCount") } ?: 1
 
-        // 解析缓存配置
+        // 解析缓存配置（smartFilter 与 minAgeHours 为方案 A 新增可选字段，默认关闭以兼容普通书源）
         val cacheObj = getMap(action, "cache")
         val cacheEnabled = cacheObj?.let { getBoolean(it, "enable", defaultValue = false) } ?: false
+        val smartCacheFilter = cacheObj?.let { getBoolean(it, "smartFilter", defaultValue = false) } ?: false
+        val cacheMinAgeHours = cacheObj
+            ?.let { getInt(it, "minAgeHours") }
+            ?.coerceAtLeast(1)
+            ?: AutoTaskCachePlanner.DEFAULT_MIN_AGE_HOURS
 
         // 解析自动购买配置（新增功能）
         val purchaseObj = getMap(action, "purchase")
@@ -161,11 +168,8 @@ object AutoTaskProtocol {
         // 判断是否需要执行各项操作
         //如果更新章节数大于最小通知数 且 大于0，才应该通知
         val shouldNotify = notifyEnabled && newCount >= notifyMin && newCount > 0
-        val shouldCache = cacheEnabled && newCount > 0
         val shouldPurchase = purchaseEnabled && newCount > 0
 
-        // 获取最新章节标题
-        val latestTitle = getLatestChapterTitle(afterList)
         val titleTpl = notifyObj?.let { getString(it, "title") }
         val contentTpl = notifyObj?.let { getString(it, "content") }
 
@@ -210,32 +214,68 @@ object AutoTaskProtocol {
             }
 
             if (purchaseCount > 0) {
-                // 购买后再次刷新目录（防止购买前后章节名不同）
+                // 购买后再次刷新目录（防止购买前后章节名、isPay 状态或章节序号发生变化）
                 val refreshAgain = BookController.refreshToc(mapOf("url" to listOf(bookUrl)))
-                if (!refreshAgain.isSuccess) {
+                if (refreshAgain.isSuccess) {
+                    // 同步重新读取数据库中的最新目录，确保后续缓存规划拿到更新后的 isPay 和 index
+                    afterList = appDb.bookChapterDao.getChapterList(bookUrl)
+                } else {
                     AppLog.put("《${book.name}》购买后更新目录失败: ${refreshAgain.errorMsg}")
                 }
             }
         }
 
-        // 缓存新章节
+        // 获取最新章节标题（放在购买二次刷新后，确保标题与最新目录一致）
+        val latestTitle = getLatestChapterTitle(afterList)
+
+        // 缓存章节：
+        // 1. 开启 smartFilter 时：即使本次 newCount == 0 也要执行规划，以便把到期解锁或期间手动刷新漏下的章节补下载；
+        // 2. 未开启 smartFilter 时：沿用原逻辑，仅在存在新增章节时缓存新增章节。
         var cacheCount = 0
-        if (shouldCache && !book.isLocal && newChapters.isNotEmpty()) {
-            val indices = newChapters.map { it.index }.sorted()
-            var start = indices.first()
-            var end = start
-            for (i in 1 until indices.size) {
-                val current = indices[i]
-                if (current == end + 1) {
-                    end = current
+        var deferredCount = 0
+        if (cacheEnabled && !book.isLocal) {
+            if (smartCacheFilter) {
+                // 文字书（非有声书）一次性读取缓存目录构建 HashSet 做 O(1) 查重；
+                // 有声书因音频扩展名多样，直接复用 BookHelp.hasContent（内部转调 AudioCache.isCached）。
+                val hasLocalContent: (BookChapter) -> Boolean = if (book.isAudio) {
+                    { chapter -> BookHelp.hasContent(book, chapter) }
                 } else {
-                    CacheBook.start(context, book, start, end)
-                    start = current
-                    end = current
+                    val cachedFiles = BookHelp.getChapterFiles(book)
+                    // 使用显式变量承载 lambda，避免 Kotlin 将紧跟在方法调用后的花括号解析为尾随 lambda
+                    val checker: (BookChapter) -> Boolean = { chapter ->
+                        cachedFiles.contains(chapter.getFileName())
+                    }
+                    checker
+                }
+
+                val previousState = AutoTaskCacheStateStore.load(bookUrl)
+                val planResult = AutoTaskCachePlanner.plan(
+                    afterList = afterList,
+                    beforeUrls = beforeUrls,
+                    previousState = previousState,
+                    hasLocalContent = hasLocalContent,
+                    minAgeHours = cacheMinAgeHours
+                )
+                AutoTaskCacheStateStore.save(bookUrl, planResult.nextState)
+
+                if (planResult.chaptersToCache.isNotEmpty()) {
+                    startCacheForChapters(context, book, planResult.chaptersToCache)
+                    cacheCount = planResult.chaptersToCache.size
+                }
+                // 待解锁章节数量直接由最新状态的 pendingUrls 派生，避免 PlanResult 维护冗余字段
+                deferredCount = planResult.nextState.pendingUrls.size
+            } else {
+                // 购买刷新后重新基于 afterList 过滤新增章节，避免使用过期章节序号
+                val latestNewChapters = if (purchaseCount > 0) {
+                    afterList.filter { it.url !in beforeUrls }
+                } else {
+                    newChapters
+                }
+                if (latestNewChapters.isNotEmpty()) {
+                    startCacheForChapters(context, book, latestNewChapters)
+                    cacheCount = latestNewChapters.size
                 }
             }
-            CacheBook.start(context, book, start, end)
-            cacheCount = newChapters.size
         }
 
         // 发送更新及购买结果通知
@@ -253,7 +293,44 @@ object AutoTaskProtocol {
             )
         }
 
-        return buildSummary(book, newCount, shouldNotify, cacheCount, purchaseCount, purchaseFailCount)
+        return buildSummary(
+            book = book,
+            newCount = newCount,
+            notified = shouldNotify,
+            cacheCount = cacheCount,
+            purchaseCount = purchaseCount,
+            purchaseFailCount = purchaseFailCount,
+            deferredCount = deferredCount
+        )
+    }
+
+    /**
+     * 将目标章节列表中连续的 index 合并为闭区间后，统一派发给 [CacheBook.start]。
+     *
+     * @param context Android Context
+     * @param book 目标书籍
+     * @param chapters 待缓存章节列表
+     */
+    private fun startCacheForChapters(
+        context: Context,
+        book: Book,
+        chapters: List<BookChapter>
+    ) {
+        if (chapters.isEmpty()) return
+        val indices = chapters.map { it.index }.sorted()
+        var start = indices.first()
+        var end = start
+        for (i in 1 until indices.size) {
+            val current = indices[i]
+            if (current == end + 1) {
+                end = current
+            } else {
+                CacheBook.start(context, book, start, end)
+                start = current
+                end = current
+            }
+        }
+        CacheBook.start(context, book, start, end)
     }
 
     /**
@@ -372,7 +449,8 @@ object AutoTaskProtocol {
         notified: Boolean,
         cacheCount: Int,
         purchaseCount: Int,
-        purchaseFailCount: Int
+        purchaseFailCount: Int,
+        deferredCount: Int = 0
     ): String {
         val name = if (book.name.isBlank()) book.bookUrl else book.name
         val parts = mutableListOf("《$name》")
@@ -392,7 +470,8 @@ object AutoTaskProtocol {
         }
 
         if (notified) parts.add("通知")
-        if (cacheCount > 0) parts.add("缓存$cacheCount")
+        if (cacheCount > 0) parts.add("发起缓存$cacheCount")
+        if (deferredCount > 0) parts.add("待解锁$deferredCount")
 
         return parts.joinToString(" ")
     }

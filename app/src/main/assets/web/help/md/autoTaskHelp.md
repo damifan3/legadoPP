@@ -50,7 +50,9 @@
           "content": "新增了{newCount}章，最新：{chapter}\n自动购买成功:{purchaseCount}章" // 内容模板
       },
       "cache": {               // 可选：缓存配置
-          "enable": true       // 是否自动缓存新增的章节 (默认 false)
+          "enable": true,      // 是否自动缓存章节 (默认 false)
+          "smartFilter": true, // 可选：智能过滤暂不可读章节并启用水位线+延迟解锁池 (默认 false)
+          "minAgeHours": 48    // 可选：未购 VIP 章节等待小时数，到期/已购/已共享后自动补缓存 (默认 48)
       },
       "purchase": {            // 可选：自动购买配置
           "enable": true,      // 是否自动购买新增的 VIP 章节 (默认 false)
@@ -65,7 +67,7 @@
   用于在脚本执行后发送自定义内容的系统通知。
 
   例子：
-  ```json
+  ```js
   {
       "type": "notify",
       "title": "签到成功",       // 通知标题
@@ -81,7 +83,7 @@
 
 ## 支持脚本格式汇总
 
-```json
+```js
 [ 
   {
     type:"refreshtoc", 
@@ -119,7 +121,7 @@ var __autoTask = {
   "actions": [
     {
       "type": "refreshToc",
-      "bookUrl": "example.url"}",
+      "bookUrl": "example.url",
       "notify": {
         "enable": true,
         "minCount": 1

@@ -1355,6 +1355,8 @@ class BookInfoActivity :
         val enabled: Boolean,
         val notifyEnabled: Boolean,
         val cacheEnabled: Boolean,
+        val smartCacheFilter: Boolean,
+        val cacheMinAgeHours: Int,
         val autoPay: Boolean,
         val autoPayMaxCount: Int,
         val intervalHours: Int,
@@ -1388,9 +1390,32 @@ class BookInfoActivity :
         dialogBinding.switchEnable.isChecked = config.enabled
         dialogBinding.switchNotify.isChecked = config.notifyEnabled
         dialogBinding.switchCache.isChecked = config.cacheEnabled
+        dialogBinding.switchSmartCache.isChecked = config.smartCacheFilter
+        dialogBinding.editCacheMinAgeHours.setText(config.cacheMinAgeHours.toString())
         dialogBinding.switchAutoPay.isChecked = config.autoPay
         dialogBinding.editAutoPayMax.setText(config.autoPayMaxCount.toString())
         dialogBinding.editInterval.setText(config.intervalHours.toString())
+
+        // 联动控制“智能过滤”、“延迟小时数”和“最大购买数”区域的可见性
+        val updateSmartCacheVisibility = {
+            val cacheOn = dialogBinding.switchCache.isChecked
+            val smartOn = cacheOn && dialogBinding.switchSmartCache.isChecked
+            dialogBinding.llSmartCache.visibility =
+                if (cacheOn) android.view.View.VISIBLE else android.view.View.GONE
+            dialogBinding.llCacheMinAge.visibility =
+                if (smartOn) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        val updateAutoPayVisibility = {
+            val autoPayOn = dialogBinding.switchAutoPay.isChecked
+            dialogBinding.llAutoPayMax.visibility =
+                if (autoPayOn) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        updateSmartCacheVisibility()
+        updateAutoPayVisibility()
+        dialogBinding.switchCache.setOnCheckedChangeListener { _, _ -> updateSmartCacheVisibility() }
+        dialogBinding.switchSmartCache.setOnCheckedChangeListener { _, _ -> updateSmartCacheVisibility() }
+        dialogBinding.switchAutoPay.setOnCheckedChangeListener { _, _ -> updateAutoPayVisibility() }
+
         alert(R.string.auto_task_book_update) {
             customView { dialogBinding.root }
             okButton {
@@ -1400,6 +1425,11 @@ class BookInfoActivity :
                     ?: cachedOrDefaultIntervalHours
                 val notifyEnabled = dialogBinding.switchNotify.isChecked
                 val cacheEnabled = dialogBinding.switchCache.isChecked
+                val smartCacheFilter = dialogBinding.switchSmartCache.isChecked
+                val cacheMinAgeHours = dialogBinding.editCacheMinAgeHours.text?.toString()?.trim()
+                    ?.toIntOrNull()
+                    ?.coerceAtLeast(1)
+                    ?: io.legado.app.model.AutoTaskCachePlanner.DEFAULT_MIN_AGE_HOURS
                 val autoPay = dialogBinding.switchAutoPay.isChecked
                 val autoPayMaxCount = dialogBinding.editAutoPayMax.text?.toString()?.trim()?.toIntOrNull()
                     ?.coerceAtLeast(1) ?: 10
@@ -1408,6 +1438,8 @@ class BookInfoActivity :
                     bookUrl = book.bookUrl,
                     notifyEnabled = notifyEnabled,
                     cacheEnabled = cacheEnabled,
+                    smartCacheFilter = smartCacheFilter,
+                    cacheMinAgeHours = cacheMinAgeHours,
                     autoPay = autoPay,
                     autoPayMaxCount = autoPayMaxCount
                 )
@@ -1438,11 +1470,14 @@ class BookInfoActivity :
         task: AutoTaskRule?,
         bookUrl: String
     ): BookAutoTaskConfig {
+        val defaultMinAgeHours = io.legado.app.model.AutoTaskCachePlanner.DEFAULT_MIN_AGE_HOURS
         if (task == null) {
             return BookAutoTaskConfig(
                 enabled = true,
                 notifyEnabled = true,
                 cacheEnabled = false,
+                smartCacheFilter = false,
+                cacheMinAgeHours = defaultMinAgeHours,
                 autoPay = false,
                 autoPayMaxCount = 10,
                 intervalHours = cachedOrDefaultIntervalHours,
@@ -1453,6 +1488,8 @@ class BookInfoActivity :
             ?: cachedOrDefaultIntervalHours
         var notifyEnabled = true
         var cacheEnabled = false
+        var smartCacheFilter = false
+        var cacheMinAgeHours = defaultMinAgeHours
         var autoPay = false
         var autoPayMaxCount = 10
         var isCustomScript = false
@@ -1468,6 +1505,9 @@ class BookInfoActivity :
                     val purchase = toStringKeyMap(action["purchase"])
                     notifyEnabled = readBoolean(notify, "enable", true)
                     cacheEnabled = readBoolean(cache, "enable", false)
+                    smartCacheFilter = readBoolean(cache, "smartFilter", false)
+                    cacheMinAgeHours = readInt(cache, "minAgeHours", defaultMinAgeHours)
+                        .coerceAtLeast(1)
                     autoPay = readBoolean(purchase, "enable", false)
                     autoPayMaxCount = readInt(purchase, "maxCount", 10)
                 } else {
@@ -1483,6 +1523,8 @@ class BookInfoActivity :
             enabled = task.enable,
             notifyEnabled = notifyEnabled,
             cacheEnabled = cacheEnabled,
+            smartCacheFilter = smartCacheFilter,
+            cacheMinAgeHours = cacheMinAgeHours,
             autoPay = autoPay,
             autoPayMaxCount = autoPayMaxCount,
             intervalHours = interval,
@@ -1497,6 +1539,8 @@ class BookInfoActivity :
         bookUrl: String,
         notifyEnabled: Boolean,
         cacheEnabled: Boolean,
+        smartCacheFilter: Boolean,
+        cacheMinAgeHours: Int,
         autoPay: Boolean,
         autoPayMaxCount: Int
     ): String {
@@ -1505,7 +1549,9 @@ class BookInfoActivity :
             "minCount" to 1
         )
         val cache = linkedMapOf<String, Any?>(
-            "enable" to cacheEnabled
+            "enable" to cacheEnabled,
+            "smartFilter" to smartCacheFilter,
+            "minAgeHours" to cacheMinAgeHours
         )
         val purchase = linkedMapOf<String, Any?>(
             "enable" to autoPay,

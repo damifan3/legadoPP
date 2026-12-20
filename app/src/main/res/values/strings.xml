@@ -133,6 +133,9 @@
     <string name="auto_task_enable">Enabled</string>
     <string name="auto_task_notify_switch">Notify</string>
     <string name="auto_task_cache_switch">Cache new chapters</string>
+    <string name="auto_task_cache_smart_filter">Smart filter unreadable chapters</string>
+    <string name="auto_task_cache_smart_filter_desc">Skip unpaid VIP chapters newer than the delay hours and backfill once unlocked or purchased</string>
+    <string name="auto_task_cache_min_age_hours">Delay hours before caching</string>
     <string name="auto_task_book_update_saved">Schedule saved</string>
     <string name="auto_task_book_update_deleted">Schedule disabled</string>
     <string name="auto_task_batch_cron">Change schedule</string>

@@ -1290,11 +1290,15 @@
     <string name="auto_task_book_update_deleted">定时任务已禁用</string>
     <string name="auto_task_notify_switch">通知</string>
     <string name="auto_task_cache_switch">缓存新章节</string>
+    <string name="auto_task_cache_smart_filter">智能过滤暂不可读章节</string>
+    <string name="auto_task_cache_smart_filter_desc">跳过未购且未满指定小时数的 VIP 章，到期或已购后自动补缓存</string>
+    <string name="auto_task_cache_min_age_hours">延迟缓存小时数</string>
     <string name="auto_task_interval">间隔（小时）</string>
 
     <!-- 自动购买 -->
     <string name="auto_task_auto_pay">自动购买</string>
     <string name="auto_task_auto_pay_desc">检测到新章节时自动购买</string>
+    <string name="auto_task_auto_pay_max">最大购买数</string>
     <string name="auto_task_auto_pay_max_count">单次最大购买数</string>
     <string name="auto_task_auto_pay_skip_vip">跳过 VIP 章节</string>
     <string name="auto_task_purchase_success">自动购买成功：%1$d 章</string>
