@@ -531,7 +531,8 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
             ReadBook.book?.let { book ->
                 val vFile = BookHelp.getImage(book, src)
                 ImageProvider.bitmapLruCache.remove(vFile.absolutePath)
-                vFile.delete()
+                // 安全删除：仅移除当前 src 的索引映射，只有当没有其他 src 共用该 blob 时才删物理文件
+                BookHelp.removeImage(book, src)
             }
         }.onFinally {
             ReadBook.loadContent(false)

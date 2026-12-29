@@ -374,7 +374,7 @@ object CacheBook {
                 return
             }
 
-            //过滤图片章节：如果判断出该章节是已处理过的图片类型（hasImageContent），则跳过下载。
+            //过滤图片章节：如果判断出该章节图片已经缓存且完好（hasImageContent），则跳过下载。
             if (BookHelp.hasImageContent(book, chapter)) {
                 waitDownloadSet.remove(chapterIndex)
                 onFinally()

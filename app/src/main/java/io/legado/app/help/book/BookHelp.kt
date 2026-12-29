@@ -27,6 +27,7 @@ import io.legado.app.utils.exists
 import io.legado.app.utils.externalFiles
 import io.legado.app.utils.getFile
 import io.legado.app.utils.isContentScheme
+import io.legado.app.utils.isDataUrl
 import io.legado.app.utils.onEachParallel
 import io.legado.app.utils.postEvent
 import kotlinx.coroutines.Dispatchers.IO
@@ -69,11 +70,15 @@ object BookHelp {
         FileUtils.delete(
             FileUtils.getPath(downloadDir, cacheFolderName)
         )
+        // 清空磁盘缓存时同步释放所有书籍的内存索引状态
+        ImageBlobIndex.clearAllCache()
     }
 
     fun clearCache(book: Book) {
         val filePath = FileUtils.getPath(downloadDir, book.cacheFolderName, book.getFolderName())
         FileUtils.delete(filePath)
+        // 同步驱逐该书在内存中的图片索引状态，避免后续误命中已删除的文件名
+        ImageBlobIndex.evictCache(getImagesDir(book))
     }
 
     fun updateCacheFolder(oldBook: Book, newBook: Book) {
@@ -91,6 +96,13 @@ object BookHelp {
             newFolderName
         )
         FileUtils.move(oldFolderPath, newFolderPath)
+        // 目录移动后同步驱逐新旧路径对应的内存索引缓存
+        ImageBlobIndex.evictCache(
+            File(oldFolderPath, cacheImageFolderName)
+        )
+        ImageBlobIndex.evictCache(
+            File(newFolderPath, cacheImageFolderName)
+        )
     }
 
     /**
@@ -281,6 +293,7 @@ object BookHelp {
                 downloadDir.getFile(folder)
                     .listFiles()?.forEach { bookFile ->
                         if (!bookFolderNames.contains(bookFile.name)) {
+                            ImageBlobIndex.evictCache(File(bookFile, cacheImageFolderName))
                             FileUtils.delete(bookFile.absolutePath)
                         }
                     }
@@ -310,7 +323,9 @@ object BookHelp {
         val startIndex = book.durChapterIndex - AppConfig.imageRetainNum
         val endIndex = book.durChapterIndex + AppConfig.preDownloadNum
         val chapterList = appDb.bookChapterDao.getChapterList(book.bookUrl, startIndex, endIndex)
-        val imgNames = hashSetOf<String>()
+        val keepSrcHashes = hashSetOf<String>()
+        // 必须保留索引文件本身，否则清理完成后会丢失所有去重映射
+        val keepFileNames = hashSetOf(ImageBlobIndex.INDEX_FILE_NAME)
         //获取需要保留章节的图片信息
         chapterList.forEach {
             val content = getContent(book, it)
@@ -319,19 +334,20 @@ object BookHelp {
                 while (matcher.find()) {
                     val src = matcher.group(1) ?: continue
                     val mSrc = NetworkUtils.getAbsoluteURL(it.url, src)
-                    imgNames.add("${MD5Utils.md5Encode16(mSrc)}.${getImageSuffix(mSrc)}")
+                    keepSrcHashes.add(MD5Utils.md5Encode16(mSrc))
+                    // 经 getImage() 解析出真实物理文件名（支持 CAS blob 与旧缓存文件）
+                    keepFileNames.add(getImage(book, mSrc).name)
                 }
             }
         }
-        downloadDir.getFile(
-            book.cacheFolderName,
-            book.getFolderName(),
-            cacheImageFolderName
-        ).listFiles()?.forEach { imgFile ->
-            if (!imgNames.contains(imgFile.name)) {
+        val imagesDir = getImagesDir(book)
+        imagesDir.listFiles()?.forEach { imgFile ->
+            if (!keepFileNames.contains(imgFile.name)) {
                 imgFile.delete()
             }
         }
+        // 同步裁剪并压缩索引，清除过期章节的映射记录
+        ImageBlobIndex.retainOnly(imagesDir, keepSrcHashes)
     }
 
     suspend fun saveContent(
@@ -447,21 +463,82 @@ object BookHelp {
         }
     }
 
-    fun getImage(book: Book, src: String): File {
+    /**
+     * 获取书籍图片缓存目录（`<downloadDir>/<cacheFolderName>/<bookFolderName>/images`）。
+     */
+    private fun getImagesDir(book: Book): File {
         return downloadDir.getFile(
             book.cacheFolderName,
             book.getFolderName(),
-            cacheImageFolderName,
-            "${MD5Utils.md5Encode16(src)}.${getImageSuffix(src)}"
+            cacheImageFolderName
         )
     }
 
-    @Synchronized
-    fun writeImage(book: Book, src: String, bytes: ByteArray) {
-        getImage(book, src).createFileIfNotExist().writeBytes(bytes)
+    /**
+     * 根据原始图片地址解析对应的本地缓存文件。
+     * 优先通过单书 CAS 索引（[ImageBlobIndex]）O(1) 映射到去重物理文件 `blob_<内容MD5>.<真实后缀>`；
+     * 若索引中无记录，则无缝回退到旧版本路径 `<MD5(src)>.<getImageSuffix(src)>`。
+     */
+    fun getImage(book: Book, src: String): File {
+        val imagesDir = getImagesDir(book)
+        val srcHash = MD5Utils.md5Encode16(src)
+        val blobFileName = ImageBlobIndex.get(imagesDir, srcHash)
+        if (blobFileName != null) {
+            return File(imagesDir, blobFileName)
+        }
+        return File(imagesDir, "${srcHash}.${getImageSuffix(src)}")
     }
 
-    @Synchronized
+    /**
+     * 将图片最终字节按单书内容寻址去重（CAS）原子落盘，并更新映射索引。
+     * 写入顺序严格保证“先原子写入 blob 文件，再更新索引”，避免崩溃产生悬空映射。
+     * （并发安全性由 [ImageBlobIndex] 内部单书独立锁保障，移除全局 @Synchronized 避免多书互相阻塞。）
+     */
+    fun writeImage(book: Book, src: String, bytes: ByteArray) {
+        val imagesDir = getImagesDir(book)
+        val srcHash = MD5Utils.md5Encode16(src)
+        val contentHash = MD5Utils.md5Encode16(bytes)
+        val fallbackSuffix = if (src.trim().isDataUrl()) {
+            UrlUtil.getDataUrlImageSuffix(src)
+        } else {
+            getImageSuffix(src)
+        }
+        // 通过文件头魔数或 SVG 特征探测真实扩展名
+        val suffix = UrlUtil.detectImageSuffix(bytes, fallbackSuffix)
+        val blobFileName = "blob_${contentHash}.${suffix}"
+        ImageBlobIndex.writeBlobAtomic(imagesDir, blobFileName, bytes)
+        ImageBlobIndex.put(imagesDir, srcHash, blobFileName)
+    }
+
+    /**
+     * 安全移除单张图片缓存（供长按“刷新图片”等场景调用）。
+     * 对于 CAS 去重文件，先移除当前 src 的索引映射，仅当没有任何其他 src 引用该 blob 时才删除物理文件；
+     * 若为旧版非索引缓存，则直接删除旧路径文件。
+     */
+    fun removeImage(book: Book, src: String) {
+        val imagesDir = getImagesDir(book)
+        val srcHash = MD5Utils.md5Encode16(src)
+        val (removedBlob, isUnreferenced) = ImageBlobIndex.remove(imagesDir, srcHash)
+        if (removedBlob != null) {
+            if (isUnreferenced) {
+                File(imagesDir, removedBlob).delete()
+            }
+        } else {
+            // 索引无记录时尝试清理旧缓存文件
+            File(imagesDir, "${srcHash}.${getImageSuffix(src)}").delete()
+        }
+    }
+
+    /**
+     * 清理确认损坏的缓存图片文件，并同步删除索引中所有指向该损坏 blob 的悬空映射。
+     */
+    private fun removeCorruptBlob(book: Book, image: File) {
+        if (ImageBlobIndex.isBlobFileName(image.name)) {
+            ImageBlobIndex.removeByBlobName(getImagesDir(book), image.name)
+        }
+        image.delete()
+    }
+
     fun isImageExist(book: Book, src: String): Boolean {
         return getImage(book, src).exists()
     }
@@ -544,7 +621,7 @@ object BookHelp {
     }
 
     /**
-     * 检测图片是否下载
+     * 检测图片是否下载且是否完好
      */
     fun hasImageContent(book: Book, bookChapter: BookChapter): Boolean {
         if (!hasContent(book, bookChapter)) {
@@ -568,7 +645,8 @@ object BookHelp {
                         continue
                     }
                     ret = false
-                    image.delete()
+                    // 删除损坏文件并同步移除所有指向该文件的索引映射
+                    removeCorruptBlob(book, image)
                 }
             }
         }

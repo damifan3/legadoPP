@@ -251,8 +251,10 @@ class ExportBookService : BaseService() {
                 srcList?.forEach {
                     val vFile = BookHelp.getImage(book, it.src)
                     if (vFile.exists()) {
+                        // 使用物理文件的真实后缀（如 svg/png/jpg/webp），避免全部写死 .jpg
+                        val suffix = vFile.extension.ifBlank { "jpg" }
                         fileDoc.createFileIfNotExist(
-                            "${it.index}-${MD5Utils.md5Encode16(it.src)}.jpg",
+                            "${it.index}-${MD5Utils.md5Encode16(it.src)}.$suffix",
                             subDirs = arrayOf(
                                 "${book.name}_${book.author}",
                                 "images",
@@ -530,6 +532,8 @@ class ExportBookService : BaseService() {
         } else {
             1
         }
+        // 整本 EPUB 级去重集合：多线程导出时确保同一 blob_<hash>.<suffix> 在 EPUB 中仅打包 1 份
+        val addedHrefs = ConcurrentHashMap.newKeySet<String>()
         var parentSection: TOCReference? = null
         flow {
             appDb.bookChapterDao.getChapterList(book.bookUrl).forEach { chapter ->
@@ -540,7 +544,8 @@ class ExportBookService : BaseService() {
             val (contentFix, resources) = fixPic(
                 book,
                 content ?: if (chapter.isVolume) "" else "null",
-                chapter
+                chapter,
+                addedHrefs
             )
             // 不导出vip标识
             chapter.isVip = false
@@ -595,7 +600,8 @@ class ExportBookService : BaseService() {
     private fun fixPic(
         book: Book,
         content: String,
-        chapter: BookChapter
+        chapter: BookChapter,
+        addedHrefs: MutableSet<String>
     ): Pair<String, ArrayList<Resource>> {
         val data = StringBuilder("")
         val resources = arrayListOf<Resource>()
@@ -603,19 +609,22 @@ class ExportBookService : BaseService() {
             var text1 = text
             val matcher = AppPattern.imgPattern.matcher(text)
             while (matcher.find()) {
-                matcher.group(1)?.let {
-                    val src = NetworkUtils.getAbsoluteURL(chapter.url, it)
-                    val originalHref =
-                        "${MD5Utils.md5Encode16(src)}.${BookHelp.getImageSuffix(src)}"
-                    val href =
-                        "Images/${MD5Utils.md5Encode16(src)}.${BookHelp.getImageSuffix(src)}"
+                matcher.group(1)?.let { rawSrc ->
+                    val src = NetworkUtils.getAbsoluteURL(chapter.url, rawSrc)
+                    // 经 CAS 索引查表解析真实物理文件（未命中索引时自动回退旧缓存路径）
                     val vFile = BookHelp.getImage(book, src)
-                    val fp = FileResourceProvider(vFile.parent)
                     if (vFile.exists()) {
-                        val img = LazyResource(fp, href, originalHref)
-                        resources.add(img)
+                        // 直接复用物理文件名（blob_<contentHash>.<realSuffix>），自动得到真实后缀与内容级去重
+                        val originalHref = vFile.name
+                        val href = "Images/${vFile.name}"
+                        val fp = FileResourceProvider(vFile.parent)
+                        if (addedHrefs.add(href)) {
+                            val img = LazyResource(fp, href, originalHref)
+                            resources.add(img)
+                        }
+                        text1 = text1.replace(src, "../${href}")
                     }
-                    text1 = text1.replace(src, "../${href}")
+                    // 若本地文件不存在，保留原 src 不替换为死链
                 }
             }
             data.append(text1).append("\n")
@@ -730,6 +739,8 @@ class ExportBookService : BaseService() {
                 epubBookIndex * size,
                 min(scope.size, (epubBookIndex + 1) * size)
             )
+            // 每个分卷 EPUB 独立的去重集合，防止跨卷漏打包资源，同时确保卷内相同 blob 仅打包 1 份
+            val addedHrefs = ConcurrentHashMap.newKeySet<String>()
             chapterList.forEachIndexed { index, chapter ->
                 currentCoroutineContext().ensureActive()
                 updateProgress(chapterList, index)
@@ -737,7 +748,8 @@ class ExportBookService : BaseService() {
                     val (contentFix, resources) = fixPic(
                         book,
                         content ?: if (chapter.isVolume) "" else "null",
-                        chapter
+                        chapter,
+                        addedHrefs
                     )
                     epubBook.resources.addAll(resources)
                     val content1 = contentProcessor

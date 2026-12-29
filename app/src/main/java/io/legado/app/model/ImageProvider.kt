@@ -145,7 +145,8 @@ object ImageProvider {
                     }
                 }
             }
-            return@withContext vFile
+            // 关键：saveImage() 落盘后会更新 CAS 索引映射到 blob_<hash>.<suffix>，必须重新查询最新路径
+            return@withContext BookHelp.getImage(book, src)
         }
     }
 
@@ -187,6 +188,7 @@ object ImageProvider {
             book.setUseReplaceRule(false)
             appCtx.toastOnUi(R.string.error_image_url_empty)
         }
+        // 通过单书 CAS 索引解析出物理文件；内容相同的图片会解析到同一个 blob 路径，天然共享同一份 Bitmap 缓存
         val vFile = BookHelp.getImage(book, src)
         if (!vFile.exists()) return errorBitmap
         //epub文件提供图片链接是相对链接，同时阅读多个epub文件，缓存命中错误
